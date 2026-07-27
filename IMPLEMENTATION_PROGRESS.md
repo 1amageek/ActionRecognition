@@ -63,28 +63,33 @@ The fixed baseline is
 Embedded WASM SDKs. The package has no target-specific shared-state branch;
 ordered mutable session state is isolated by the same actor on all targets.
 
-## M4 Jetson evidence
+## M4 Jetson execution and dataset screening evidence
 
-The earlier horizontal-swipe vertical slice completed on WendyOS 0.18.1,
-JetPack 7.2, CUDA 13.2, and an NVIDIA compute capability 8.7 GPU. The evaluator
-processed 62 contiguous IPN Hand frames through the production TensorRT pose
-provider, OpenVision tracking, and ActionRecognition without using annotation
-labels as recognition input.
+The current reference provider was re-evaluated on WendyOS 0.18.1, JetPack
+7.2, CUDA 13.2, and an NVIDIA compute capability 8.7 GPU. Four contiguous IPN
+Hand slices passed through the production TensorRT pose provider, OpenVision
+tracking, and ActionRecognition. Annotation labels were report metadata only
+and were never recognition input.
 
-| Measurement | Result |
-|---|---:|
-| Frames with pose | 62 / 62 |
-| Actor and track continuity | 1 actor, 1 track |
-| Horizontal swipe lifecycle | 1 began, 1 changed, 1 ended |
-| Recognition p50 / p95 | 0.015776 / 0.017216 ms |
-| Pose p50 / p95 | 8.240512 / 8.884928 ms |
-| End-to-end p50 / p95 | 8.256064 / 8.901664 ms |
-| Maximum retained compact samples | 61 |
-| Maximum retained feature storage | 4,392 bytes |
+| IPN slice | Frames with pose | Expected screening meaning | Current output | Result |
+|---|---:|---|---|---|
+| `G05` Throw left | 62 / 62 | image-right horizontal motion | rotary began, then cancelled; no completed swipe | Failed semantic match |
+| `G06` Throw right | 61 / 61 | image-left horizontal motion | image-right swipe ended during the preparatory motion | Failed direction and phase |
+| `D0X` Non-gesture | 60 / 60 | no gesture activation | no recognized observation | Passed this negative slice |
+| `B0B` Two-finger pointing | 53 / 53 | pointing/interference evidence | two horizontal swipes ended; no pointing observation | Failed the IPN label mapping |
 
-This is execution and latency evidence for the earlier swipe slice. It is not
-accuracy qualification for the expanded pointing, rotary, or cancellation
-capabilities.
+All 236 frames produced a pose and each slice retained one actor on one track.
+End-to-end p95 latency ranged from 8.548128 to 9.371936 milliseconds;
+ActionRecognition p95 ranged from 0.035296 to 0.036672 milliseconds. The
+largest retained history was 61 compact samples and 4,392 bytes.
+
+This proves the complete GPU-to-semantic execution path and its current
+latency and bounded-history behavior. It does not prove gesture correctness.
+In particular, the dataset evaluator's current `passed` status means only
+that some gesture reached `ended`; it does not compare the recognized
+identifier, direction, phase interval, or label mapping. The status must not
+be used as an accuracy verdict until typed expected outcomes and temporal
+scoring are implemented.
 
 ## Remaining product-qualification work
 
