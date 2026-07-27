@@ -110,32 +110,31 @@ public actor RecognitionSession {
                 )
                 append(pointing: pointing, decisions: &decisions)
 
+                // Both recognizers see every frame. Suppressing one because
+                // the other showed activity destroys the suppressed one's
+                // accumulated evidence, and it does so on evidence that has
+                // not yet committed to anything — a rotary candidate that is
+                // later abandoned still costs the swipe its trajectory.
+                // Conflicts are therefore resolved at commitment, not at
+                // onset.
                 let rotary = try actorState.rotaryRecognizer.process(
                     sample: sample,
                     actorID: association.actorID,
                     nextCorrelationID: allocateCorrelationID
                 )
-                if rotary.hasObservation {
-                    if actorState.swipeRecognizer.isActive,
-                       let cancellation = try actorState.swipeRecognizer.cancel(
-                           actorID: association.actorID,
-                           timestamp: update.timestamp
-                       ) {
-                        decisions.append(.recognized(.gesture(cancellation)))
-                    } else {
-                        actorState.swipeRecognizer.reset()
-                    }
-                    append(rotary: rotary, decisions: &decisions)
-                } else {
-                    let swipe = try actorState.swipeRecognizer.process(
-                        sample: sample.temporalSample,
-                        actorID: association.actorID,
-                        nextCorrelationID: allocateCorrelationID
-                    )
-                    if let swipe {
-                        decisions.append(.recognized(.gesture(swipe)))
-                    }
-                }
+                let swipe = try actorState.swipeRecognizer.process(
+                    sample: sample.temporalSample,
+                    actorID: association.actorID,
+                    nextCorrelationID: allocateCorrelationID
+                )
+                try arbitrate(
+                    rotary: rotary,
+                    swipe: swipe,
+                    actorID: association.actorID,
+                    timestamp: update.timestamp,
+                    state: &actorState,
+                    decisions: &decisions
+                )
             }
             actorStates[actorStateIndex].state = actorState
             if decisions.count == decisionStartIndex {
@@ -403,6 +402,149 @@ public actor RecognitionSession {
         append(rotary: rotary, decisions: &decisions)
     }
 
+    /// Resolves rotary and swipe against each other at the moment either one
+    /// commits.
+    ///
+    /// Only a `.ended` phase counts as a commitment, because only there does a
+    /// gesture carry a direction. But a commitment cannot be awarded simply for
+    /// arriving first: the two gestures end on different conditions — the swipe
+    /// when the hand stops travelling, the rotary after
+    /// `rotaryEndHoldSamples` still frames — so which one reaches `.ended`
+    /// first on a motion that is genuinely both is an accident of those rules,
+    /// not a measure of what the actor did. Moving the decision from `.began`
+    /// to `.ended` without comparing evidence would only relocate
+    /// first-past-the-post.
+    ///
+    /// So a commitment is always weighed against whatever the rival holds,
+    /// committed or not, in the one unit that makes them comparable: evidence
+    /// as a multiple of the gesture's own commitment threshold. A rival still
+    /// in flight has to be *strictly* stronger to take the frame — a decision
+    /// in hand outranks a promise of one — and when it does, the commitment is
+    /// demoted to a cancellation and the rival is left running to reach its own
+    /// `.ended` later. Whoever loses forfeits accumulated evidence, so a
+    /// demotion is never a pause that resumes mid-gesture.
+    private func arbitrate(
+        rotary: RotaryRecognitionResult,
+        swipe: GestureObservation?,
+        actorID: ActorID,
+        timestamp: VisionTimestamp,
+        state: inout ActorRecognitionState,
+        decisions: inout [RecognitionDecision]
+    ) throws(ActionRecognitionError) {
+        let rotaryEvidence = rotary.committedEvidenceRatio(
+            budget: budget,
+            configuration: configuration
+        )
+        let committedSwipe = swipe.flatMap { $0.phase == .ended ? $0 : nil }
+        switch (rotaryEvidence, committedSwipe) {
+        case (.some(let rotaryRatio), .some(let committed)):
+            let swipeRatio = committed.evidenceRatio(
+                budget: budget,
+                configuration: configuration
+            )
+            if rotaryRatio >= swipeRatio {
+                append(rotary: rotary, decisions: &decisions)
+                state.swipeRecognizer.reset()
+                let demotedSwipe = try demoted(committed)
+                decisions.append(.recognized(.gesture(demotedSwipe)))
+            } else {
+                state.rotaryRecognizer.reset()
+                try appendDemoted(rotary: rotary, decisions: &decisions)
+                decisions.append(.recognized(.gesture(committed)))
+            }
+        case (.some(let rotaryRatio), nil):
+            // The swipe is silent on this frame or reported progress only. That
+            // says nothing about how much travel it is holding, so ask it.
+            if let swipeRatio = state.swipeRecognizer.inFlightEvidenceRatio,
+               swipeRatio > rotaryRatio {
+                try appendDemoted(rotary: rotary, decisions: &decisions)
+                state.rotaryRecognizer.reset()
+                if let swipe {
+                    decisions.append(.recognized(.gesture(swipe)))
+                }
+            } else {
+                append(rotary: rotary, decisions: &decisions)
+                if let swipe {
+                    decisions.append(.recognized(.gesture(swipe)))
+                }
+                if let cancellation = try state.swipeRecognizer.cancel(
+                    actorID: actorID,
+                    timestamp: timestamp
+                ) {
+                    decisions.append(.recognized(.gesture(cancellation)))
+                }
+            }
+        case (nil, .some(let committed)):
+            let swipeRatio = committed.evidenceRatio(
+                budget: budget,
+                configuration: configuration
+            )
+            // A rotary holding still is a rotary emitting nothing: below
+            // `minimumRotaryContinuationStepRadians` it reports no progress at
+            // all, and those are exactly the frames on which the hand is also
+            // at rest and the swipe commits.
+            if let rotaryRatio = state.rotaryRecognizer.inFlightEvidenceRatio,
+               rotaryRatio > swipeRatio {
+                append(rotary: rotary, decisions: &decisions)
+                state.swipeRecognizer.reset()
+                decisions.append(.recognized(.gesture(try demoted(committed))))
+            } else {
+                append(rotary: rotary, decisions: &decisions)
+                let cancellation = try state.rotaryRecognizer.cancel(
+                    actorID: actorID,
+                    timestamp: timestamp
+                )
+                append(rotary: cancellation, decisions: &decisions)
+                decisions.append(.recognized(.gesture(committed)))
+            }
+        case (nil, nil):
+            append(rotary: rotary, decisions: &decisions)
+            if let swipe {
+                decisions.append(.recognized(.gesture(swipe)))
+            }
+        }
+    }
+
+    private func demoted(
+        _ observation: GestureObservation
+    ) throws(ActionRecognitionError) -> GestureObservation {
+        try GestureObservation(
+            actorID: observation.actorID,
+            identifier: observation.identifier,
+            phase: .cancelled,
+            confidence: observation.confidence,
+            parameters: observation.parameters.withoutDirection,
+            startTimestamp: observation.startTimestamp,
+            latestTimestamp: observation.latestTimestamp,
+            correlationID: observation.correlationID,
+            recognizerRevision: observation.recognizerRevision
+        )
+    }
+
+    private func appendDemoted(
+        rotary: RotaryRecognitionResult,
+        decisions: inout [RecognitionDecision]
+    ) throws(ActionRecognitionError) {
+        switch rotary {
+        case .noMatch:
+            break
+        case .recognized(let observation):
+            decisions.append(.recognized(.gesture(try demoted(observation))))
+        case .ambiguous(let first, let second):
+            let demotedFirst = try demoted(first)
+            let demotedSecond = try demoted(second)
+            decisions.append(
+                .ambiguous(
+                    actorID: first.actorID,
+                    candidates: [
+                        .gesture(demotedFirst),
+                        .gesture(demotedSecond)
+                    ]
+                )
+            )
+        }
+    }
+
     private func append(
         rotary: RotaryRecognitionResult,
         decisions: inout [RecognitionDecision]
@@ -456,13 +598,62 @@ public actor RecognitionSession {
     }
 }
 
+private extension GestureObservation {
+    /// Evidence carried by this observation, expressed as a multiple of its own
+    /// commitment threshold so that gestures measured in different units —
+    /// travel versus rotation — can be ranked against each other.
+    func evidenceRatio(
+        budget: RecognitionBudgetProfile,
+        configuration: ReferenceRecognizerConfiguration
+    ) -> Float {
+        parameters.evidenceRatio(
+            swipeMinimumDisplacement: budget.minimumHorizontalDisplacement,
+            rotaryMinimumAngularDeltaRadians:
+                configuration.minimumRotaryAngularDeltaRadians
+        )
+    }
+
+    func committedEvidenceRatio(
+        budget: RecognitionBudgetProfile,
+        configuration: ReferenceRecognizerConfiguration
+    ) -> Float? {
+        guard phase == .ended else { return nil }
+        return evidenceRatio(budget: budget, configuration: configuration)
+    }
+}
+
 private extension RotaryRecognitionResult {
-    var hasObservation: Bool {
+    func committedEvidenceRatio(
+        budget: RecognitionBudgetProfile,
+        configuration: ReferenceRecognizerConfiguration
+    ) -> Float? {
         switch self {
         case .noMatch:
-            false
-        case .recognized, .ambiguous:
-            true
+            return nil
+        case .recognized(let observation):
+            return observation.committedEvidenceRatio(
+                budget: budget,
+                configuration: configuration
+            )
+        case .ambiguous(let first, let second):
+            let left = first.committedEvidenceRatio(
+                budget: budget,
+                configuration: configuration
+            )
+            let right = second.committedEvidenceRatio(
+                budget: budget,
+                configuration: configuration
+            )
+            switch (left, right) {
+            case (.some(let left), .some(let right)):
+                return max(left, right)
+            case (.some(let left), nil):
+                return left
+            case (nil, .some(let right)):
+                return right
+            case (nil, nil):
+                return nil
+            }
         }
     }
 }

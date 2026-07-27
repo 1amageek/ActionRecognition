@@ -69,6 +69,30 @@ struct RotaryManipulationRecognizer: Sendable {
         return result(left: leftObservation, right: rightObservation)
     }
 
+    var isActive: Bool {
+        left.isActive || right.isActive
+    }
+
+    /// The stronger of the two hands' in-flight evidence, or `nil` when neither
+    /// hand holds any.
+    var inFlightEvidenceRatio: Float? {
+        switch (left.inFlightEvidenceRatio, right.inFlightEvidenceRatio) {
+        case (.some(let left), .some(let right)):
+            max(left, right)
+        case (.some(let left), nil):
+            left
+        case (nil, .some(let right)):
+            right
+        case (nil, nil):
+            nil
+        }
+    }
+
+    mutating func reset() {
+        left.reset()
+        right.reset()
+    }
+
     private func geometry(_ hand: CompactHandSample?) -> RotaryHandGeometry? {
         guard let hand,
               let middle = hand.middleMetacarpophalangeal else {
@@ -279,6 +303,10 @@ private struct SingleHandRotaryRecognizer: Sendable {
         }
     }
 
+    mutating func reset() {
+        state = .idle
+    }
+
     mutating func cancel(
         actorID: ActorID,
         timestamp: VisionTimestamp
@@ -360,23 +388,58 @@ private struct SingleHandRotaryRecognizer: Sendable {
             timestamp.time.seconds - active.startTimestamp.time.seconds,
             1.0 / 1_000_000.0
         )
+        let parameters = RotaryManipulationParameters(
+            // The net direction is a result, so it is published only once the
+            // rotation is over. `signedAngularDeltaRadians` stays live on every
+            // phase, which is what a dial-style consumer actually needs.
+            direction: nil,
+            signedAngularDeltaRadians: active.accumulatedAngle,
+            angularVelocityRadiansPerSecond:
+                abs(active.accumulatedAngle) / Float(duration)
+        )
+        let committed = phase == .ended
+            ? RotaryManipulationParameters(
+                direction: parameters.accumulatedDirection,
+                signedAngularDeltaRadians: parameters.signedAngularDeltaRadians,
+                angularVelocityRadiansPerSecond:
+                    parameters.angularVelocityRadiansPerSecond
+            )
+            : parameters
         return try GestureObservation(
             actorID: actorID,
             identifier: .rotaryManipulation,
             phase: phase,
             confidence: active.confidence,
-            parameters: .rotaryManipulation(
-                direction: active.accumulatedAngle < 0
-                    ? .clockwise
-                    : .counterclockwise,
-                angularDeltaRadians: abs(active.accumulatedAngle),
-                angularVelocityRadiansPerSecond:
-                    abs(active.accumulatedAngle) / Float(duration)
-            ),
+            parameters: .rotaryManipulation(committed),
             startTimestamp: active.startTimestamp,
             latestTimestamp: timestamp,
             correlationID: active.correlationID,
-            recognizerRevision: 1
+            recognizerRevision: 2
         )
+    }
+
+    var isActive: Bool {
+        switch state {
+        case .active:
+            true
+        case .idle, .candidate, .cooldown:
+            false
+        }
+    }
+
+    /// Evidence held by rotation that has cleared the commitment threshold but
+    /// has not committed yet, as a multiple of that threshold, or `nil` when
+    /// nothing is in flight.
+    ///
+    /// A candidate is deliberately excluded. Its accumulated angle is below the
+    /// threshold by definition, so counting it would let rotation that has not
+    /// met its own bar outrank a swipe that met its.
+    var inFlightEvidenceRatio: Float? {
+        guard case .active(let active) = state else { return nil }
+        return abs(active.accumulatedAngle)
+            / max(
+                configuration.minimumRotaryAngularDeltaRadians,
+                .leastNormalMagnitude
+            )
     }
 }

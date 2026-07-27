@@ -159,13 +159,17 @@ struct ReferenceRecognizerTests {
     @Test("Single-hand orientation change emits one rotary lifecycle")
     func rotaryManipulation() async throws {
         let session = try makeSession()
+        // Hand axis of constant length 0.08 at 0.00, 0.30, 0.60 and 0.90 rad,
+        // then held. 0.30 rad per frame is ~515 deg/s at 30 fps: inside the
+        // per-step plausibility bound, so commitment still takes two frames of
+        // agreeing evidence.
         let vectors: [(Float, Float)] = [
-            (0.080, 0.000),
-            (0.072, 0.035),
-            (0.050, 0.062),
-            (0.020, 0.078),
-            (0.020, 0.078),
-            (0.020, 0.078),
+            (0.080_000, 0.000_000),
+            (0.076_427, 0.023_642),
+            (0.066_027, 0.045_171),
+            (0.049_729, 0.062_666),
+            (0.049_729, 0.062_666),
+            (0.049_729, 0.062_666),
         ]
         var gestures: [GestureObservation] = []
         for (offset, vector) in vectors.enumerated() {
@@ -198,17 +202,17 @@ struct ReferenceRecognizerTests {
 
         #expect(gestures.map(\.phase) == [.began, .changed, .ended])
         #expect(Set(gestures.map(\.correlationID)).count == 1)
-        guard case .rotaryManipulation(
-            let direction,
-            let angularDelta,
-            let velocity
-        ) = gestures.last?.parameters else {
+        #expect(gestures.dropLast().allSatisfy {
+            !$0.parameters.hasCommittedDirection
+        })
+        guard case .rotaryManipulation(let parameters) =
+            gestures.last?.parameters else {
             Issue.record("Expected rotary parameters")
             return
         }
-        #expect(direction == .counterclockwise)
-        #expect(angularDelta > 0.80)
-        #expect(velocity > 0)
+        #expect(parameters.direction == .counterclockwise)
+        #expect(parameters.signedAngularDeltaRadians > 0.80)
+        #expect(parameters.angularVelocityRadiansPerSecond > 0)
     }
 
     @Test("Stationary hand orientation does not emit rotary manipulation")
@@ -247,10 +251,10 @@ struct ReferenceRecognizerTests {
     func rotaryCenterDriftCancels() async throws {
         let session = try makeSession()
         let samples: [((Float, Float), (Float, Float))] = [
-            ((0.50, 0.50), (0.080, 0.000)),
-            ((0.50, 0.50), (0.072, 0.035)),
-            ((0.50, 0.50), (0.050, 0.062)),
-            ((0.70, 0.50), (0.020, 0.078)),
+            ((0.50, 0.50), (0.080_000, 0.000_000)),
+            ((0.50, 0.50), (0.076_427, 0.023_642)),
+            ((0.50, 0.50), (0.066_027, 0.045_171)),
+            ((0.70, 0.50), (0.049_729, 0.062_666)),
         ]
         var phases: [GesturePhase] = []
         for (offset, sample) in samples.enumerated() {

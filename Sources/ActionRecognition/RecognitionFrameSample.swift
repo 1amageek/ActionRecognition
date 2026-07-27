@@ -44,6 +44,7 @@ struct RecognitionFrameSample: Sendable, Hashable {
     let rightArm: CompactArmSample?
     let leftHand: CompactHandSample?
     let rightHand: CompactHandSample?
+    let shoulderSpan: Float?
 
     init(
         observation: HumanBodyPoseObservation,
@@ -52,6 +53,10 @@ struct RecognitionFrameSample: Sendable, Hashable {
     ) {
         self.timestamp = timestamp
         provenance = observation.provenance
+        shoulderSpan = CompactPoseSample.shoulderSpan(
+            observation: observation,
+            minimumJointConfidence: minimumJointConfidence
+        )
         leftArm = Self.arm(
             observation: observation,
             handedness: .left,
@@ -96,7 +101,11 @@ struct RecognitionFrameSample: Sendable, Hashable {
     }
 
     var temporalSample: CompactPoseSample {
-        CompactPoseSample(timestamp: timestamp, wrist: selectedWrist)
+        CompactPoseSample(
+            timestamp: timestamp,
+            wrist: selectedWrist,
+            shoulderSpan: shoulderSpan
+        )
     }
 
     private static func arm(

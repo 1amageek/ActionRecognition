@@ -8,11 +8,17 @@ struct RecognitionSessionTests {
     @Test("Horizontal wrist motion emits one complete correlated gesture")
     func horizontalSwipe() async throws {
         let session = try makeSession()
+        // The travel is followed by four frames of residual jitter: the gesture
+        // commits when the hand settles, not when the displacement threshold is
+        // first crossed.
+        let trajectory: [Float] = [
+            0.20, 0.23, 0.31, 0.34, 0.36, 0.365, 0.364, 0.366, 0.365
+        ]
         var observations: [GestureObservation] = []
-        for (frame, x) in [0.20, 0.23, 0.31, 0.34, 0.36].enumerated() {
+        for (frame, x) in trajectory.enumerated() {
             let update = try fixtureUpdate(
                 frame: frame + 1,
-                tracks: [fixtureTrack(sequence: 1, frame: frame + 1, x: Float(x))]
+                tracks: [fixtureTrack(sequence: 1, frame: frame + 1, x: x)]
             )
             let recognition = try await session.process(update)
             observations.append(contentsOf: recognition.decisions.compactMap {
@@ -23,14 +29,64 @@ struct RecognitionSessionTests {
             })
         }
 
-        #expect(observations.map(\.phase) == [.began, .changed, .ended])
+        #expect(observations.first?.phase == .began)
+        #expect(observations.last?.phase == .ended)
+        #expect(observations.dropFirst().dropLast().allSatisfy {
+            $0.phase == .changed
+        })
+        #expect(observations.count >= 3)
         #expect(Set(observations.map(\.correlationID)).count == 1)
         #expect(observations.allSatisfy { $0.identifier == .horizontalSwipe })
-        guard case .horizontalSwipe(let direction, _, _) = observations.last?.parameters else {
+
+        // Direction is a commitment: it exists on `.ended` and nowhere else.
+        #expect(observations.dropLast().allSatisfy {
+            !$0.parameters.hasCommittedDirection
+        })
+        guard case .horizontalSwipe(let parameters) =
+            observations.last?.parameters else {
             Issue.record("Expected horizontal swipe parameters")
             return
         }
-        #expect(direction == .right)
+        #expect(parameters.direction == .right)
+        #expect(parameters.displacement >= 0.08)
+    }
+
+    @Test("A wind-up does not commit the direction of the throw that follows")
+    func windUpDoesNotWinOverThrow() async throws {
+        let session = try makeSession()
+        // Measured shape of a real throw: the hand loads to the right, then
+        // travels further to the left. The anchor-and-delta model committed to
+        // the wind-up because it crossed the threshold first.
+        let trajectory: [Float] = [
+            0.50, 0.53, 0.57, 0.60, 0.59, 0.52, 0.44, 0.38, 0.34,
+            0.32, 0.315, 0.316, 0.314, 0.315
+        ]
+        var observations: [GestureObservation] = []
+        for (frame, x) in trajectory.enumerated() {
+            let recognition = try await session.process(
+                fixtureUpdate(
+                    frame: frame + 1,
+                    tracks: [fixtureTrack(sequence: 1, frame: frame + 1, x: x)]
+                )
+            )
+            observations.append(contentsOf: recognition.decisions.compactMap {
+                guard case .recognized(.gesture(let observation)) = $0 else {
+                    return nil
+                }
+                return observation
+            })
+        }
+
+        let ended = observations.filter { $0.phase == .ended }
+        #expect(ended.count == 1)
+        guard case .horizontalSwipe(let parameters) = ended.first?.parameters
+        else {
+            Issue.record("Expected horizontal swipe parameters")
+            return
+        }
+        // The wind-up spans 0.10; the throw spans 0.29. The larger excursion
+        // wins, so the committed direction is the throw's.
+        #expect(parameters.direction == .left)
     }
 
     @Test("Vertical motion remains an explicit no-match")

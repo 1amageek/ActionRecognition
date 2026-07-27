@@ -10,7 +10,10 @@ struct ActorRecognitionState: Sendable {
         configuration: ReferenceRecognizerConfiguration
     ) {
         window = BoundedTemporalWindow(capacity: budget.maximumSamplesPerActor)
-        swipeRecognizer = HorizontalSwipeRecognizer(budget: budget)
+        swipeRecognizer = HorizontalSwipeRecognizer(
+            budget: budget,
+            profile: configuration.swipe
+        )
         pointingRecognizer = PointingRecognizer(
             budget: budget,
             configuration: configuration

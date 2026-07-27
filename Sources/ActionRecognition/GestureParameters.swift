@@ -15,15 +15,75 @@ public enum CancellationReason: Sendable, Hashable {
 }
 
 public enum GestureParameters: Sendable, Hashable {
-    case horizontalSwipe(
-        direction: HorizontalDirection,
-        displacement: Float,
-        velocity: Float
-    )
-    case rotaryManipulation(
-        direction: RotationDirection,
-        angularDeltaRadians: Float,
-        angularVelocityRadiansPerSecond: Float
-    )
+    case horizontalSwipe(HorizontalSwipeParameters)
+    case rotaryManipulation(RotaryManipulationParameters)
     case cancel(reason: CancellationReason)
+
+    /// Whether a direction has been committed.
+    ///
+    /// The recognizers commit exactly once, on `.ended`. `GestureObservation`
+    /// enforces that this matches the phase, so a consumer that reads a
+    /// direction is guaranteed to be reading a final answer.
+    public var hasCommittedDirection: Bool {
+        switch self {
+        case .horizontalSwipe(let parameters):
+            parameters.direction != nil
+        case .rotaryManipulation(let parameters):
+            parameters.direction != nil
+        case .cancel:
+            false
+        }
+    }
+
+    /// A directional gesture must carry its direction on `.ended` and must not
+    /// carry one on any other phase. Cancellations are not directional and are
+    /// unconstrained.
+    func satisfiesDirectionContract(for phase: GesturePhase) -> Bool {
+        switch self {
+        case .horizontalSwipe, .rotaryManipulation:
+            hasCommittedDirection == (phase == .ended)
+        case .cancel:
+            true
+        }
+    }
+
+    /// Normalized strength of the accumulated evidence, where `1` means the
+    /// gesture has exactly reached its commitment threshold. Used to arbitrate
+    /// between gestures that would commit on the same frame.
+    func evidenceRatio(
+        swipeMinimumDisplacement: Float,
+        rotaryMinimumAngularDeltaRadians: Float
+    ) -> Float {
+        switch self {
+        case .horizontalSwipe(let parameters):
+            parameters.displacement / max(swipeMinimumDisplacement, .leastNormalMagnitude)
+        case .rotaryManipulation(let parameters):
+            parameters.angularDeltaRadians
+                / max(rotaryMinimumAngularDeltaRadians, .leastNormalMagnitude)
+        case .cancel:
+            0
+        }
+    }
+
+    var isValid: Bool {
+        switch self {
+        case .horizontalSwipe(let parameters):
+            parameters.isValid
+        case .rotaryManipulation(let parameters):
+            parameters.isValid
+        case .cancel:
+            true
+        }
+    }
+
+    var withoutDirection: Self {
+        switch self {
+        case .horizontalSwipe(let parameters):
+            .horizontalSwipe(parameters.withoutDirection)
+        case .rotaryManipulation(let parameters):
+            .rotaryManipulation(parameters.withoutDirection)
+        case .cancel:
+            self
+        }
+    }
 }

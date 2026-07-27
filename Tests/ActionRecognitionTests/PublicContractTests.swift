@@ -49,9 +49,11 @@ struct PublicContractTests {
                 phase: .began,
                 confidence: 1,
                 parameters: .horizontalSwipe(
-                    direction: .right,
-                    displacement: -.leastNonzeroMagnitude,
-                    velocity: 1
+                    HorizontalSwipeParameters(
+                        direction: nil,
+                        displacement: -.leastNonzeroMagnitude,
+                        velocity: 1
+                    )
                 ),
                 startTimestamp: timestamp,
                 latestTimestamp: timestamp,
@@ -66,9 +68,11 @@ struct PublicContractTests {
                 phase: .changed,
                 confidence: 1,
                 parameters: .rotaryManipulation(
-                    direction: .clockwise,
-                    angularDeltaRadians: .infinity,
-                    angularVelocityRadiansPerSecond: 1
+                    RotaryManipulationParameters(
+                        direction: nil,
+                        signedAngularDeltaRadians: .infinity,
+                        angularVelocityRadiansPerSecond: 1
+                    )
                 ),
                 startTimestamp: timestamp,
                 latestTimestamp: timestamp,
@@ -76,6 +80,125 @@ struct PublicContractTests {
                 recognizerRevision: 1
             )
         }
+    }
+
+    @Test("Direction is committed on ended and nowhere else")
+    func directionPhaseContract() throws {
+        let timestamp = try self.timestamp(frame: 1)
+        let actorID = ActorID(
+            sessionID: RecognitionSessionID(high: 3, low: 4),
+            sequence: 1
+        )
+        let correlationID = GestureCorrelationID(
+            sessionID: actorID.sessionID,
+            sequence: 1
+        )
+
+        func swipe(
+            phase: GesturePhase,
+            direction: HorizontalDirection?
+        ) throws -> GestureObservation {
+            try GestureObservation(
+                actorID: actorID,
+                identifier: .horizontalSwipe,
+                phase: phase,
+                confidence: 1,
+                parameters: .horizontalSwipe(
+                    HorizontalSwipeParameters(
+                        direction: direction,
+                        displacement: 0.2,
+                        velocity: 0.5
+                    )
+                ),
+                startTimestamp: timestamp,
+                latestTimestamp: timestamp,
+                correlationID: correlationID,
+                recognizerRevision: 1
+            )
+        }
+
+        // A provisional direction on a non-terminal phase is rejected: a
+        // consumer must not be able to act on an estimate that the recognizer
+        // has not committed to.
+        for phase in [GesturePhase.began, .changed, .cancelled] {
+            #expect(
+                throws: ActionRecognitionError
+                    .gestureDirectionPhaseMismatch(phase)
+            ) {
+                _ = try swipe(phase: phase, direction: .right)
+            }
+            _ = try swipe(phase: phase, direction: nil)
+        }
+
+        // Terminating without committing is equally a contract violation.
+        #expect(
+            throws: ActionRecognitionError
+                .gestureDirectionPhaseMismatch(.ended)
+        ) {
+            _ = try swipe(phase: .ended, direction: nil)
+        }
+        let committed = try swipe(phase: .ended, direction: .left)
+        #expect(committed.parameters.hasCommittedDirection)
+
+        // Cancellations are not directional and are exempt on every phase,
+        // including the `.ended` phase the explicit cancel pose emits.
+        for phase in [GesturePhase.began, .changed, .ended, .cancelled] {
+            _ = try GestureObservation(
+                actorID: actorID,
+                identifier: .horizontalSwipe,
+                phase: phase,
+                confidence: 1,
+                parameters: .cancel(reason: .explicitPose),
+                startTimestamp: timestamp,
+                latestTimestamp: timestamp,
+                correlationID: correlationID,
+                recognizerRevision: 1
+            )
+        }
+    }
+
+    @Test("Rotary parameters reject a direction that contradicts the rotation")
+    func rotaryDirectionAgreement() throws {
+        let timestamp = try self.timestamp(frame: 1)
+        let actorID = ActorID(
+            sessionID: RecognitionSessionID(high: 5, low: 6),
+            sequence: 1
+        )
+        let correlationID = GestureCorrelationID(
+            sessionID: actorID.sessionID,
+            sequence: 1
+        )
+
+        #expect(throws: ActionRecognitionError.invalidGestureParameters) {
+            _ = try GestureObservation(
+                actorID: actorID,
+                identifier: .rotaryManipulation,
+                phase: .ended,
+                confidence: 1,
+                parameters: .rotaryManipulation(
+                    RotaryManipulationParameters(
+                        direction: .counterclockwise,
+                        signedAngularDeltaRadians: -0.8,
+                        angularVelocityRadiansPerSecond: 1
+                    )
+                ),
+                startTimestamp: timestamp,
+                latestTimestamp: timestamp,
+                correlationID: correlationID,
+                recognizerRevision: 1
+            )
+        }
+    }
+
+    @Test("Shipped configuration constants satisfy their own invariants")
+    func shippedConfigurationIsValid() throws {
+        let configuration = try ReferenceRecognizerConfiguration
+            .lumeProofV1
+            .revalidated()
+        #expect(configuration == .lumeProofV1)
+
+        let swipe = try HorizontalSwipeProfile.lumeProofV1.revalidated()
+        #expect(swipe == .lumeProofV1)
     }
 
     @Test("Semantic observations require matching temporal provenance")

@@ -15,6 +15,7 @@ public struct ReferenceRecognizerConfiguration: Sendable, Hashable {
     public let maximumCancelWristToOppositeShoulderDistance: Float
     public let minimumCancelHoldSamples: Int
     public let actorReassociationGraceSeconds: Double
+    public let swipe: HorizontalSwipeProfile
 
     public init(
         minimumPointingArmAlignment: Float,
@@ -32,7 +33,8 @@ public struct ReferenceRecognizerConfiguration: Sendable, Hashable {
         rotaryEndHoldSamples: Int,
         maximumCancelWristToOppositeShoulderDistance: Float,
         minimumCancelHoldSamples: Int,
-        actorReassociationGraceSeconds: Double
+        actorReassociationGraceSeconds: Double,
+        swipe: HorizontalSwipeProfile = .lumeProofV1
     ) throws(ActionRecognitionError) {
         guard minimumPointingArmAlignment.isFinite,
               (0 ... 1).contains(minimumPointingArmAlignment),
@@ -68,6 +70,14 @@ public struct ReferenceRecognizerConfiguration: Sendable, Hashable {
               maximumRotaryAngularStepRadians.isFinite,
               maximumRotaryAngularStepRadians > 0,
               maximumRotaryAngularStepRadians < .pi,
+              // A single frame must never carry enough rotation to commit the
+              // gesture on its own. Without this, one outlier step that passes
+              // the plausibility gate also crosses the commitment threshold,
+              // and `minimumRotaryAngularDeltaRadians` stops being evidence
+              // accumulated over time.
+              maximumRotaryAngularStepRadians < minimumRotaryAngularDeltaRadians,
+              minimumRotaryContinuationStepRadians <
+                maximumRotaryAngularStepRadians,
               rotaryEndHoldSamples > 0 else {
             throw .invalidReferenceConfiguration(.rotaryTiming)
         }
@@ -102,6 +112,7 @@ public struct ReferenceRecognizerConfiguration: Sendable, Hashable {
             maximumCancelWristToOppositeShoulderDistance
         self.minimumCancelHoldSamples = minimumCancelHoldSamples
         self.actorReassociationGraceSeconds = actorReassociationGraceSeconds
+        self.swipe = try swipe.revalidated()
     }
 
     private init(validatedLumeProofV1: Void) {
@@ -116,12 +127,50 @@ public struct ReferenceRecognizerConfiguration: Sendable, Hashable {
         maximumRotaryRadiusVariation = 0.35
         minimumRotaryAngularDeltaRadians = 0.55
         minimumRotaryContinuationStepRadians = 0.04
-        maximumRotaryAngularStepRadians = 0.90
+        // 0.35 rad per frame is ~600 deg/s at 30 fps: fast enough to pass any
+        // real wrist rotation, slow enough that committing at 0.55 rad always
+        // takes at least two frames of agreeing evidence.
+        maximumRotaryAngularStepRadians = 0.35
         rotaryEndHoldSamples = 2
         maximumCancelWristToOppositeShoulderDistance = 0.16
         minimumCancelHoldSamples = 3
         actorReassociationGraceSeconds = 0.50
+        swipe = .lumeProofV1
     }
 
     public static let lumeProofV1 = Self(validatedLumeProofV1: ())
+
+    /// Feeds this instance's own values back through the validating
+    /// initializer.
+    ///
+    /// `lumeProofV1` is built by a non-throwing private initializer so that it
+    /// can be a `static let`, which means the tuned constants would otherwise
+    /// never be checked against the invariants the public initializer enforces.
+    /// Round-tripping through this method is how they are proven, without
+    /// restating them anywhere they could drift.
+    public func revalidated() throws(ActionRecognitionError) -> Self {
+        try Self(
+            minimumPointingArmAlignment: minimumPointingArmAlignment,
+            minimumPointingFingerAlignment: minimumPointingFingerAlignment,
+            minimumPointingFingerForearmAlignment:
+                minimumPointingFingerForearmAlignment,
+            maximumPointingDirectionDriftRadians:
+                maximumPointingDirectionDriftRadians,
+            minimumPointingStableSamples: minimumPointingStableSamples,
+            pointingAmbiguityConfidenceDelta: pointingAmbiguityConfidenceDelta,
+            minimumRotaryHandAxisLength: minimumRotaryHandAxisLength,
+            maximumRotaryCenterDrift: maximumRotaryCenterDrift,
+            maximumRotaryRadiusVariation: maximumRotaryRadiusVariation,
+            minimumRotaryAngularDeltaRadians: minimumRotaryAngularDeltaRadians,
+            minimumRotaryContinuationStepRadians:
+                minimumRotaryContinuationStepRadians,
+            maximumRotaryAngularStepRadians: maximumRotaryAngularStepRadians,
+            rotaryEndHoldSamples: rotaryEndHoldSamples,
+            maximumCancelWristToOppositeShoulderDistance:
+                maximumCancelWristToOppositeShoulderDistance,
+            minimumCancelHoldSamples: minimumCancelHoldSamples,
+            actorReassociationGraceSeconds: actorReassociationGraceSeconds,
+            swipe: swipe
+        )
+    }
 }

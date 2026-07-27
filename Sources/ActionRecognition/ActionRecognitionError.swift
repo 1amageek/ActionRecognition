@@ -15,6 +15,8 @@ public enum ReferenceRecognizerConfigurationViolation: Sendable, Hashable {
     case pointingTiming
     case rotaryGeometry
     case rotaryTiming
+    case swipeMetric
+    case swipeTermination
     case cancelPose
     case reassociation
 }
@@ -26,6 +28,10 @@ public enum ActionRecognitionError: Error, Sendable, Hashable {
     case invalidConfidence(Float)
     case invalidDirection
     case invalidGestureParameters
+    /// A gesture carried a committed direction on a non-terminal phase, or
+    /// terminated without committing one. Direction is a result, not a running
+    /// estimate: it exists on `.ended` and nowhere else.
+    case gestureDirectionPhaseMismatch(GesturePhase)
     case incompatibleObservationProvenance
     case incompatibleObservationClockDomains
     case invalidObservationTimeRange
