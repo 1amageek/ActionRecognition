@@ -51,7 +51,7 @@ public struct RecognitionBudgetProfile: Sendable, Hashable {
             throw .invalidBudget(.history)
         }
         guard maximumFeatureBytesPerActor > 0,
-              maximumAllocationsPerFrame >= 0 else {
+              maximumAllocationsPerFrame >= 2 else {
             throw .invalidBudget(.memory)
         }
         guard minimumJointConfidence.isFinite,
@@ -94,15 +94,15 @@ public struct RecognitionBudgetProfile: Sendable, Hashable {
 
     public static func lumeProofV1() throws(ActionRecognitionError) -> Self {
         try Self(
-            minimumPrecision: 0.95,
-            minimumRecall: 0.80,
+            minimumPrecision: 0.99,
+            minimumRecall: 0.95,
             maximumFalsePositiveRate: 0.001,
             maximumRecognitionLatencyMilliseconds: 12,
             maximumActors: 4,
             maximumHistoryDurationSeconds: 2,
             maximumSamplesPerActor: 64,
             maximumFeatureBytesPerActor: 8_192,
-            maximumAllocationsPerFrame: 1,
+            maximumAllocationsPerFrame: 2,
             minimumJointConfidence: 0.20,
             minimumHorizontalDisplacement: 0.08,
             maximumVerticalDrift: 0.12,

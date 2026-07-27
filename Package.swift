@@ -11,6 +11,10 @@ let package = Package(
         .library(
             name: "ActionRecognition",
             targets: ["ActionRecognition"]
+        ),
+        .executable(
+            name: "ActionRecognitionPortableSmoke",
+            targets: ["ActionRecognitionPortableSmoke"]
         )
     ],
     dependencies: [
@@ -31,6 +35,15 @@ let package = Package(
         .testTarget(
             name: "ActionRecognitionTests",
             dependencies: ["ActionRecognition", "OpenVision"]
+        ),
+        .executableTarget(
+            name: "ActionRecognitionPortableSmoke",
+            dependencies: [
+                "ActionRecognition",
+                "OpenCoreMedia",
+                "OpenVision"
+            ],
+            path: "Tests/Runtime/ActionRecognitionPortableSmoke"
         )
     ],
     swiftLanguageModes: [.v6]

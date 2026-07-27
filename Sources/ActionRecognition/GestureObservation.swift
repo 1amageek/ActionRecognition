@@ -31,6 +31,9 @@ public struct GestureObservation: Sendable, Hashable {
         guard latestTimestamp.time >= startTimestamp.time else {
             throw .invalidObservationTimeRange
         }
+        guard parameters.isValid else {
+            throw .invalidGestureParameters
+        }
         self.actorID = actorID
         self.identifier = identifier
         self.phase = phase
@@ -40,5 +43,20 @@ public struct GestureObservation: Sendable, Hashable {
         self.latestTimestamp = latestTimestamp
         self.correlationID = correlationID
         self.recognizerRevision = recognizerRevision
+    }
+}
+
+private extension GestureParameters {
+    var isValid: Bool {
+        switch self {
+        case .horizontalSwipe(_, let displacement, let velocity):
+            displacement.isFinite && displacement >= 0 &&
+                velocity.isFinite && velocity >= 0
+        case .rotaryManipulation(_, let angularDelta, let angularVelocity):
+            angularDelta.isFinite && angularDelta >= 0 &&
+                angularVelocity.isFinite && angularVelocity >= 0
+        case .cancel:
+            true
+        }
     }
 }

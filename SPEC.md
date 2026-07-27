@@ -2,8 +2,13 @@
 
 ## 1. Status and purpose
 
-This document is the handoff specification for the initial implementation of
-`ActionRecognition`.
+This document is the normative specification for `ActionRecognition`.
+
+The portable core owns semantic observation contracts, actor-scoped temporal
+state, provider capabilities, and the deterministic reference provider. A
+runtime-specific model backend is a separate package that conforms to the
+provider protocols; TensorRT, Core ML, or another inference runtime must not
+become a dependency of this package.
 
 `ActionRecognition` assigns human meaning to ordered visual observations. It
 recognizes semantic static poses and temporal actions or gestures from
@@ -62,7 +67,7 @@ the reason this package exists.
 - scene-independent gesture parameters such as direction, angular delta,
   repetitions, velocity, and confidence;
 - pointing origin and direction derived from pose geometry;
-- recognition provider selection and capabilities;
+- recognition provider contracts and capabilities;
 - recognition quality, uncertainty, and typed failure;
 - cancellation, reset, and shutdown.
 
@@ -202,13 +207,13 @@ extend their vocabulary without modifying the core library.
 Frame observation batch
           |
           v
-  ActorObservationRouter
+  RecognitionSession actor
           |
           v
  BoundedTemporalWindow
      /          \
     v            v
-RuleRecognizer  ModelRecognizer
+Reference rules  Provider session
      \          /
       v        v
  Evidence arbitration
@@ -217,19 +222,18 @@ RuleRecognizer  ModelRecognizer
  Semantic observations
 ```
 
-The public interface should be protocol-driven. Likely protocol roles include:
+The public provider boundary is split into two protocols:
 
-- source observation adaptation;
-- actor association;
-- pose recognition;
-- temporal action recognition;
-- gesture parameter estimation;
-- evidence arbitration;
-- model/provider capability reporting.
+- `ActionRecognitionProvider` owns provider metadata, session construction,
+  and provider-level shutdown;
+- `ActionRecognitionProviderSession` owns ordered update processing,
+  diagnostics, reset, and session shutdown.
 
-These are responsibility names, not final API declarations. The implementing
-agent must avoid a single protocol that owns ingestion, buffering, inference,
-policy, and event delivery.
+`RecognitionProviderDescriptor` reports provider kind, revision, and an
+allocation-free `RecognitionCapabilitySet`. A provider must advertise only
+capabilities implemented by its production execution path. Unsupported
+capabilities fail explicitly; capability absence must not select a
+semantically different fallback.
 
 ### 6.1 Rule and model recognizers
 
@@ -238,7 +242,23 @@ produce the same typed semantic evidence contract so they can be compared or
 arbitrated.
 
 A model provider may use TensorRT, Core ML, ONNX Runtime, or another runtime.
-Runtime-specific types must not leak into the portable public API.
+It belongs in an independently versioned adapter package such as
+`ActionRecognitionTensorRT`. Runtime-specific types must not leak into the
+portable public API and the portable package must not depend on that adapter.
+
+The reference provider uses only compact pose and hand evidence. Its current
+capabilities are:
+
+| Capability | Evidence and lifecycle |
+|---|---|
+| Pointing | Stable aligned arm; a complete aligned index finger refines the ray |
+| Horizontal swipe | Bounded wrist trajectory with began/changed/ended/cancelled phases |
+| Rotary manipulation | Single-hand wrist-to-middle-MCP orientation change with lifecycle phases |
+| Explicit cancel | Crossed-arm hold emitted once until the pose is released |
+
+Arm-only pointing is an explicit evidence kind, not a silent substitute for
+missing model execution. Rotary recognition requires hand evidence and does
+not reinterpret a two-wrist body movement as the same gesture.
 
 ### 6.2 VLM role
 
@@ -291,8 +311,18 @@ must distinguish “recognized with low confidence,” “no recognition,”
 
 ## 9. Performance and memory
 
-The steady-state path must not copy full frames. Pose and action windows retain
-only the compact numeric features and metadata needed by the recognizer.
+The steady-state path must not copy or retain full frames. Pose and action
+windows retain only compact numeric features and metadata needed by the
+recognizer. Actor, active-track, and retired-track tables are bounded by the
+configured actor count and preallocate contiguous storage. They deliberately
+use bounded linear lookup rather than hashing because the Lume profile permits
+four actors and this avoids hash-table allocation and rehash behavior on WASM.
+
+One processed update owns two output collections: actor associations and
+recognition decisions. The `lumeProofV1` structural budget therefore permits
+two output-storage allocations per frame. This is an architectural allocation
+bound, not a measured allocator count; measured allocation evidence must be
+recorded separately before product qualification.
 
 Each implementation must publish:
 
@@ -368,10 +398,11 @@ locked.
 - Produce typed phase and parameter events.
 - Test positive, negative, ambiguous, and incomplete gestures.
 
-### Phase 3: model provider
+### Phase 3: model provider adapter
 
-- Add a public provider protocol that can be implemented in an independently
-  versioned package and one real model-backed implementation.
+- Keep the public provider protocols in this package.
+- Add one real model-backed implementation in an independently versioned
+  adapter package.
 - Differentially test model and reference feature preparation.
 - Record model provenance and revision in output.
 
@@ -383,7 +414,9 @@ locked.
 
 ## 13. Acceptance criteria
 
-The first usable release must demonstrate:
+### 13.1 Portable core and reference provider
+
+The first portable core release must demonstrate:
 
 - a real OpenVision-to-recognition path;
 - stable per-actor histories with two or more people;
@@ -394,8 +427,8 @@ The first usable release must demonstrate:
   ActionRecognition input;
 - coordinate, clock-domain, transform, and calibration provenance on every
   pointing observation;
-- compliance with the integrating product's numeric
-  `RecognitionBudgetProfile`;
+- validation and structural enforcement of the integrating product's numeric
+  `RecognitionBudgetProfile`; measured accuracy remains product evidence;
 - no full-frame history in the normal recognition path;
 - typed differentiation of no match, ambiguity, unsupported, and execution
   failure;
@@ -406,6 +439,22 @@ The first usable release must demonstrate:
 - positive and negative behavior tests, including tracking loss and timestamp
   gaps;
 - no appliance target selection or tool execution in this package.
+
+### 13.2 Product qualification
+
+Product readiness additionally requires all of the following external
+evidence. These requirements do not move GPU runtime ownership into the
+portable core:
+
+- a real model-backed provider package when rule evidence is insufficient;
+- accuracy measurement against representative ceiling-view pose and hand
+  datasets;
+- precision, recall, false-positive, and multi-person qualification against
+  the active Lume budget;
+- Jetson allocation, sustained-memory, throughput, and end-to-end latency
+  measurements for every advertised production capability;
+- integration validation through Interaction without target state entering
+  ActionRecognition.
 
 ## 14. Handoff checklist
 

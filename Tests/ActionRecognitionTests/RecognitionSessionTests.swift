@@ -16,7 +16,9 @@ struct RecognitionSessionTests {
             )
             let recognition = try await session.process(update)
             observations.append(contentsOf: recognition.decisions.compactMap {
-                guard case .recognized(let observation) = $0 else { return nil }
+                guard case .recognized(.gesture(let observation)) = $0 else {
+                    return nil
+                }
                 return observation
             })
         }
@@ -164,7 +166,9 @@ struct RecognitionSessionTests {
             fixtureUpdate(frame: 4, tracks: [], endedTrackIDs: [trackID])
         )
         let phases = result.decisions.compactMap { decision -> GesturePhase? in
-            guard case .recognized(let observation) = decision else { return nil }
+            guard case .recognized(.gesture(let observation)) = decision else {
+                return nil
+            }
             return observation.phase
         }
         #expect(phases == [.cancelled])
@@ -192,6 +196,87 @@ struct RecognitionSessionTests {
                 cooldownSeconds: 0.35
             )
         }
+        #expect(throws: ActionRecognitionError.invalidBudget(.memory)) {
+            _ = try RecognitionBudgetProfile(
+                minimumPrecision: 0.99,
+                minimumRecall: 0.95,
+                maximumFalsePositiveRate: 0.001,
+                maximumRecognitionLatencyMilliseconds: 12,
+                maximumActors: 4,
+                maximumHistoryDurationSeconds: 2,
+                maximumSamplesPerActor: 64,
+                maximumFeatureBytesPerActor: 8_192,
+                maximumAllocationsPerFrame: 1,
+                minimumJointConfidence: 0.2,
+                minimumHorizontalDisplacement: 0.08,
+                maximumVerticalDrift: 0.12,
+                maximumGestureDurationSeconds: 1.5,
+                maximumInputGapSeconds: 0.25,
+                confirmationSampleCount: 2,
+                cooldownSeconds: 0.35
+            )
+        }
+    }
+
+    @Test("Observation provenance fails before session state advances")
+    func incompatibleObservationProvenance() async throws {
+        let session = try makeSession()
+        let stalePose = try fixtureTrack(
+            sequence: 1,
+            frame: 1,
+            x: 0.2,
+            y: 0.5
+        )
+        await #expect(
+            throws: ActionRecognitionError.incompatibleObservationProvenance
+        ) {
+            _ = try await session.process(
+                fixtureUpdate(frame: 2, tracks: [stalePose])
+            )
+        }
+
+        let corrected = try await session.process(
+            fixtureUpdate(
+                frame: 2,
+                tracks: [
+                    fixtureTrack(
+                        sequence: 1,
+                        frame: 2,
+                        x: 0.2,
+                        y: 0.5
+                    )
+                ]
+            )
+        )
+        #expect(corrected.associations.count == 1)
+    }
+
+    @Test("Actor capacity failure does not retain a partial frame")
+    func actorCapacityPreflight() async throws {
+        let session = try makeSession()
+        var tracks: [TrackedHumanBodyPoseObservation] = []
+        tracks.reserveCapacity(5)
+        for sequence in 1 ... 5 {
+            tracks.append(
+                try fixtureTrack(
+                    sequence: UInt64(sequence),
+                    frame: 1,
+                    x: Float(sequence) * 0.1,
+                    y: 0.5
+                )
+            )
+        }
+
+        await #expect(
+            throws: ActionRecognitionError.resourceExhausted(maximumActors: 4)
+        ) {
+            _ = try await session.process(
+                fixtureUpdate(frame: 1, tracks: tracks)
+            )
+        }
+        let diagnostics = try await session.diagnostics()
+        #expect(diagnostics.actorCount == 0)
+        #expect(diagnostics.retainedSampleCount == 0)
     }
 
     private func makeSession() throws -> RecognitionSession {

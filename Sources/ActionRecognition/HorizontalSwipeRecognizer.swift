@@ -30,6 +30,17 @@ struct HorizontalSwipeRecognizer: Sendable {
         self.budget = budget
     }
 
+    var isActive: Bool {
+        if case .active = state {
+            return true
+        }
+        return false
+    }
+
+    mutating func reset() {
+        state = .idle
+    }
+
     mutating func process(
         sample: CompactPoseSample,
         actorID: ActorID,
@@ -243,12 +254,5 @@ struct HorizontalSwipeRecognizer: Sendable {
             correlationID: active.correlationID,
             recognizerRevision: 1
         )
-    }
-}
-
-private extension CompactPoseSample {
-    init(timestamp: VisionTimestamp, wrist: CompactJointSample?) {
-        self.timestamp = timestamp
-        self.wrist = wrist
     }
 }

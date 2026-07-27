@@ -46,4 +46,9 @@ struct CompactPoseSample: Sendable, Hashable {
             wrist = nil
         }
     }
+
+    init(timestamp: VisionTimestamp, wrist: CompactJointSample?) {
+        self.timestamp = timestamp
+        self.wrist = wrist
+    }
 }

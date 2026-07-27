@@ -10,15 +10,33 @@ public enum RecognitionBudgetViolation: Sendable, Hashable {
     case gestureTiming
 }
 
+public enum ReferenceRecognizerConfigurationViolation: Sendable, Hashable {
+    case pointingGeometry
+    case pointingTiming
+    case rotaryGeometry
+    case rotaryTiming
+    case cancelPose
+    case reassociation
+}
+
 public enum ActionRecognitionError: Error, Sendable, Hashable {
     case invalidBudget(RecognitionBudgetViolation)
+    case invalidReferenceConfiguration(ReferenceRecognizerConfigurationViolation)
     case invalidSemanticIdentifier
     case invalidConfidence(Float)
+    case invalidDirection
+    case invalidGestureParameters
+    case incompatibleObservationProvenance
     case incompatibleObservationClockDomains
     case invalidObservationTimeRange
+    case duplicateTrack(VisionTrackID)
+    case observationTrackEnded(VisionTrackID)
     case incompatibleClockDomain(expected: VisionClockDomain, actual: VisionClockDomain)
     case nonIncreasingTimestamp(previous: VisionTimestamp, current: VisionTimestamp)
     case duplicateFrame(VisionFrameID)
     case resourceExhausted(maximumActors: Int)
+    case unsupportedCapability(RecognitionCapability)
+    case providerUnavailable
+    case providerExecutionFailed(code: UInt32)
     case shutDown
 }
