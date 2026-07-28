@@ -19,6 +19,35 @@ public enum GestureParameters: Sendable, Hashable {
     case rotaryManipulation(RotaryManipulationParameters)
     case cancel(reason: CancellationReason)
 
+    /// The built-in semantic identifier associated with this parameter
+    /// vocabulary.
+    ///
+    /// A custom identifier may deliberately reuse one of these typed payload
+    /// shapes. A built-in identifier, however, must name this exact shape so a
+    /// consumer cannot switch on one gesture and receive another gesture's
+    /// payload.
+    var builtInIdentifier: GestureIdentifier {
+        switch self {
+        case .horizontalSwipe:
+            .horizontalSwipe
+        case .rotaryManipulation:
+            .rotaryManipulation
+        case .cancel:
+            .cancel
+        }
+    }
+
+    func satisfiesIdentifierContract(
+        for identifier: GestureIdentifier
+    ) -> Bool {
+        guard identifier == .horizontalSwipe
+                || identifier == .rotaryManipulation
+                || identifier == .cancel else {
+            return true
+        }
+        return identifier == builtInIdentifier
+    }
+
     /// Whether a direction has been committed.
     ///
     /// The recognizers commit exactly once, on `.ended`. `GestureObservation`

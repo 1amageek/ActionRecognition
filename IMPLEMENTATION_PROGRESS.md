@@ -52,7 +52,7 @@ session down, and verifies the post-shutdown typed failure.
 
 | Target | Configuration | Result |
 |---|---|---|
-| Native macOS arm64 | Swift 6.4 snapshot, 29 tests in 4 suites | Passed |
+| Native macOS arm64 | Swift 6.4, 43 tests in 6 suites | Passed |
 | WASM WASI | Debug | Passed |
 | WASM WASI | Release | Passed |
 | Embedded WASM WASI | Debug with Unicode data tables | Passed |
@@ -73,23 +73,22 @@ and were never recognition input.
 
 | IPN slice | Frames with pose | Expected screening meaning | Current output | Result |
 |---|---:|---|---|---|
-| `G05` Throw left | 62 / 62 | image-right horizontal motion | rotary began, then cancelled; no completed swipe | Failed semantic match |
-| `G06` Throw right | 61 / 61 | image-left horizontal motion | image-right swipe ended during the preparatory motion | Failed direction and phase |
-| `D0X` Non-gesture | 60 / 60 | no gesture activation | no recognized observation | Passed this negative slice |
-| `B0B` Two-finger pointing | 53 / 53 | pointing/interference evidence | two horizontal swipes ended; no pointing observation | Failed the IPN label mapping |
+| `G05` Throw left | 62 / 62 | image-right horizontal motion | one image-right swipe committed | Passed typed expectation |
+| `G06` Throw right | 61 / 61 | image-left horizontal motion | one image-left swipe committed | Passed typed expectation |
+| `D0X` Non-gesture | 60 / 60 | no gesture activation | no commitment | Passed explicit negative window |
+| `B0B` Two-finger pointing | 53 / 53 | no swipe or rotary commitment | no commitment | Passed explicit negative window |
 
 All 236 frames produced a pose and each slice retained one actor on one track.
-End-to-end p95 latency ranged from 8.548128 to 9.371936 milliseconds;
-ActionRecognition p95 ranged from 0.035296 to 0.036672 milliseconds. The
-largest retained history was 61 compact samples and 4,392 bytes.
+End-to-end p95 latency ranged from 8.435520 to 9.058240 milliseconds;
+ActionRecognition p95 ranged from 0.050368 to 0.078880 milliseconds. The
+largest retained history was 61 compact samples and 4,880 bytes.
 
-This proves the complete GPU-to-semantic execution path and its current
-latency and bounded-history behavior. It does not prove gesture correctness.
-In particular, the dataset evaluator's current `passed` status means only
-that some gesture reached `ended`; it does not compare the recognized
-identifier, direction, phase interval, or label mapping. The status must not
-be used as an accuracy verdict until typed expected outcomes and temporal
-scoring are implemented.
+This proves the complete GPU-to-semantic execution path and typed scoring for
+these four slices. Positive expectations compare the committed identifier,
+direction, and declared frame interval. Explicit negative windows pass only
+when no gesture is committed. It does not prove product gesture accuracy: the
+clips are frontal IPN Hand data rather than representative ceiling-view data,
+and four selected slices are not an accuracy corpus.
 
 ## Remaining product-qualification work
 

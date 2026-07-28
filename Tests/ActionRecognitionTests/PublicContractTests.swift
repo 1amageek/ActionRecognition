@@ -145,7 +145,7 @@ struct PublicContractTests {
         for phase in [GesturePhase.began, .changed, .ended, .cancelled] {
             _ = try GestureObservation(
                 actorID: actorID,
-                identifier: .horizontalSwipe,
+                identifier: .cancel,
                 phase: phase,
                 confidence: 1,
                 parameters: .cancel(reason: .explicitPose),
@@ -155,6 +155,59 @@ struct PublicContractTests {
                 recognizerRevision: 1
             )
         }
+    }
+
+    @Test("Built-in gesture identifiers reject another gesture's parameters")
+    func builtInIdentifierParameterAgreement() throws {
+        let timestamp = try self.timestamp(frame: 1)
+        let actorID = ActorID(
+            sessionID: RecognitionSessionID(high: 3, low: 5),
+            sequence: 1
+        )
+        let correlationID = GestureCorrelationID(
+            sessionID: actorID.sessionID,
+            sequence: 1
+        )
+
+        #expect(
+            throws: ActionRecognitionError
+                .gestureIdentifierParametersMismatch(
+                    identifier: .horizontalSwipe,
+                    expected: .cancel
+                )
+        ) {
+            _ = try GestureObservation(
+                actorID: actorID,
+                identifier: .horizontalSwipe,
+                phase: .ended,
+                confidence: 1,
+                parameters: .cancel(reason: .explicitPose),
+                startTimestamp: timestamp,
+                latestTimestamp: timestamp,
+                correlationID: correlationID,
+                recognizerRevision: 1
+            )
+        }
+
+        let customIdentifier = try GestureIdentifier("customSwipe")
+        let custom = try GestureObservation(
+            actorID: actorID,
+            identifier: customIdentifier,
+            phase: .ended,
+            confidence: 1,
+            parameters: .horizontalSwipe(
+                HorizontalSwipeParameters(
+                    direction: .right,
+                    displacement: 0.2,
+                    velocity: 0.5
+                )
+            ),
+            startTimestamp: timestamp,
+            latestTimestamp: timestamp,
+            correlationID: correlationID,
+            recognizerRevision: 1
+        )
+        #expect(custom.identifier == customIdentifier)
     }
 
     @Test("Rotary parameters reject a direction that contradicts the rotation")

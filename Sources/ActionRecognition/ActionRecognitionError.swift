@@ -28,6 +28,13 @@ public enum ActionRecognitionError: Error, Sendable, Hashable {
     case invalidConfidence(Float)
     case invalidDirection
     case invalidGestureParameters
+    /// A built-in gesture identifier named a different built-in parameter
+    /// vocabulary. Custom identifiers may reuse an existing typed parameter
+    /// vocabulary, but built-in identifiers cannot contradict it.
+    case gestureIdentifierParametersMismatch(
+        identifier: GestureIdentifier,
+        expected: GestureIdentifier
+    )
     /// A gesture carried a committed direction on a non-terminal phase, or
     /// terminated without committing one. Direction is a result, not a running
     /// estimate: it exists on `.ended` and nowhere else.

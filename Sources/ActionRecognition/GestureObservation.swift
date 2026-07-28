@@ -34,6 +34,12 @@ public struct GestureObservation: Sendable, Hashable {
         guard parameters.isValid else {
             throw .invalidGestureParameters
         }
+        guard parameters.satisfiesIdentifierContract(for: identifier) else {
+            throw .gestureIdentifierParametersMismatch(
+                identifier: identifier,
+                expected: parameters.builtInIdentifier
+            )
+        }
         guard parameters.satisfiesDirectionContract(for: phase) else {
             throw .gestureDirectionPhaseMismatch(phase)
         }
